@@ -85,12 +85,18 @@ export function CartDrawer() {
               {cart.map((item) => (
                 <div key={item.id} className="flex gap-4">
                   <div className="h-24 w-24 rounded-none overflow-hidden bg-muted flex-shrink-0">
-                    <img src={item.image} alt={item.name} className="h-full w-full object-cover" />
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      className="h-full w-full object-cover"
+                    />
                   </div>
                   <div className="flex-1 flex flex-col justify-between">
                     <div>
                       <div className="flex justify-between items-start">
-                        <h4 className="font-medium text-sm line-clamp-2">{item.name}</h4>
+                        <h4 className="font-medium text-sm line-clamp-2">
+                          {item.name}
+                        </h4>
                         <button 
                           onClick={() => removeFromCart(item.id)}
                           className="text-muted-foreground hover:text-destructive transition-colors"
@@ -98,7 +104,18 @@ export function CartDrawer() {
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-                      <p className="text-sm text-muted-foreground mt-1">${item.price}</p>
+                      {item.variantColorName && (
+                        <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1">
+                          <span
+                            className="inline-block h-3 w-3 rounded-full border"
+                            style={{ backgroundColor: item.variantColorHex }}
+                          />
+                          {item.variantColorName}
+                        </p>
+                      )}
+                      <p className="text-sm text-muted-foreground mt-1">
+                        ${item.price}
+                      </p>
                     </div>
                     <div className="flex items-center gap-3">
                       <div className="flex items-center border border-border">

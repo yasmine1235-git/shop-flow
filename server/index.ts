@@ -2,6 +2,11 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import path from "path";
+
+
+
+
 
 const app = express();
 const httpServer = createServer(app);
@@ -11,6 +16,11 @@ declare module "http" {
     rawBody: unknown;
   }
 }
+
+app.use(
+  "/uploads",
+  express.static(path.join(process.cwd(), "public", "uploads"))
+);
 
 app.use(
   express.json({

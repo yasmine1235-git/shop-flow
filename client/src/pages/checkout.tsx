@@ -1,70 +1,196 @@
 import { useCart } from "@/lib/cart-context";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, Lock } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { format } from "date-fns";
 
-const checkoutSchema = z.object({
-  email: z.string().email({ message: "Please enter a valid email address." }),
-  firstName: z.string().min(2, { message: "First name is required." }),
-  lastName: z.string().min(2, { message: "Last name is required." }),
-  address: z.string().min(5, { message: "Address is required." }),
-  city: z.string().min(2, { message: "City is required." }),
-  zip: z.string().min(5, { message: "Valid ZIP code is required." }),
-  cardNumber: z.string().min(16, { message: "Card number must be 16 digits." }).max(19),
-  expiry: z.string().min(5, { message: "Expiry date required (MM/YY)." }),
-  cvc: z.string().min(3, { message: "CVC required." }).max(4),
-});
+interface DbVariant {
+  id: string;
+  productId: string;
+  color: string;
+  colorName: string;
+  sizes: string;
+}
 
-type CheckoutFormValues = z.infer<typeof checkoutSchema>;
+interface DbProduct {
+  id: string;
+  name: string;
+  sellingPrice: number;
+  variants?: DbVariant[];
+}
+
+async function fetchProducts(): Promise<DbProduct[]> {
+  const res = await fetch("/api/products");
+  if (!res.ok) throw new Error("Failed to fetch products");
+  return res.json();
+}
+
+function parseSizes(sizesJson: string): Record<string, number> {
+  try {
+    const parsed = JSON.parse(sizesJson);
+    if (!parsed || typeof parsed !== "object") return {};
+    return parsed as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
 
 export default function Checkout() {
   const { cart, cartTotal, clearCart } = useCart();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
 
-  const form = useForm<CheckoutFormValues>({
-    resolver: zodResolver(checkoutSchema),
-    defaultValues: {
-      email: "",
-      firstName: "",
-      lastName: "",
-      address: "",
-      city: "",
-      zip: "",
-      cardNumber: "",
-      expiry: "",
-      cvc: "",
-    },
+  const [submitting, setSubmitting] = useState(false);
+
+  // 🆕 CUSTOMER FORM STATE
+  const [form, setForm] = useState({
+    name: "",
+    phone: "",
+    email: "",
+    notes: "",
   });
 
-  const onSubmit = async (data: CheckoutFormValues) => {
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    toast({
-      title: "Order confirmed!",
-      description: `Thank you for your purchase, ${data.firstName}. Check your email for details.`,
+  const [sizeByCartItemId, setSizeByCartItemId] = useState<
+    Record<number, string>
+  >({});
+
+  const { data: products = [], isLoading: productsLoading } = useQuery({
+    queryKey: ["shop", "products"],
+    queryFn: fetchProducts,
+  });
+
+  const productsById = useMemo(() => {
+    const map = new Map<string, DbProduct>();
+    for (const p of products) map.set(p.id, p);
+    return map;
+  }, [products]);
+
+  useEffect(() => {
+    if (products.length === 0) return;
+
+    setSizeByCartItemId((prev) => {
+      const next = { ...prev };
+
+      for (const item of cart) {
+        if (next[item.id]) continue;
+
+        const product = productsById.get(item.productId);
+        const variant =
+          product?.variants?.find((v) => v.id === item.variantId) ||
+          product?.variants?.[0];
+
+        if (!variant) continue;
+
+        const sizes = parseSizes(variant.sizes);
+        const firstAvailable = Object.entries(sizes).find(
+          ([, qty]) => Number(qty) > 0,
+        )?.[0];
+
+        if (firstAvailable) next[item.id] = firstAvailable;
+      }
+
+      return next;
     });
-    
-    clearCart();
-    setLocation("/");
+  }, [cart, products, productsById]);
+
+  const handleConfirm = async () => {
+    try {
+      setSubmitting(true);
+
+      if (cart.length === 0) return;
+
+      // 🛑 VALIDATION
+      if (!form.name || !form.phone || !form.email) {
+        throw new Error("Veuillez remplir toutes les informations client");
+      }
+
+      // 🆕 CREATE CUSTOMER
+      const customerRes = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+
+      if (!customerRes.ok) {
+        throw new Error("Impossible de créer le client");
+      }
+
+      const createdCustomer = await customerRes.json();
+      const customerId = createdCustomer.id;
+
+      const saleDate = format(new Date(), "yyyy-MM-dd");
+      const channelId = "eef6db7d-e4a3-4219-afb1-ed51115a1a44"; ///hatit el id mtaa channelID : siteweb
+
+      for (const item of cart) {
+        const product = productsById.get(item.productId);
+        if (!product) continue;
+
+        const variant =
+          product.variants?.find((v) => v.id === item.variantId) ||
+          product.variants?.[0];
+
+        if (!variant) continue;
+
+        const size = sizeByCartItemId[item.id];
+        if (!size) {
+          throw new Error(`Choisissez une taille pour ${product.name}`);
+        }
+
+      const res = await fetch("/api/sales", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: product.id,
+          variantId: variant.id,
+          channelId, // 👈 ADD THIS
+          customerId,
+          quantity: item.quantity,
+          unitPrice: item.price,
+          saleDate,
+          size,
+        }),
+      }); 
+
+        if (!res.ok) {
+          throw new Error("Failed to create sale");
+        }
+      }
+
+      toast({
+        title: "Commande confirmée ✓",
+        description: "Votre commande a été enregistrée.",
+      });
+
+      clearCart();
+      setLocation("/");
+    } catch (e: any) {
+      toast({
+        title: "Erreur",
+        description: e.message || "Impossible de confirmer la commande",
+        variant: "destructive",
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (cart.length === 0) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center p-4 text-center">
-        <h1 className="font-serif text-3xl mb-4">Your cart is empty</h1>
-        <p className="text-muted-foreground mb-8">Add some items to your cart to proceed with checkout.</p>
+      <div className="min-h-[60vh] flex flex-col items-center justify-center">
+        <h1 className="font-serif text-3xl mb-4">Votre panier est vide</h1>
         <Button asChild>
-          <Link href="/">Return to Shop</Link>
+          <Link href="/">Retour à la boutique</Link>
         </Button>
       </div>
     );
@@ -72,212 +198,90 @@ export default function Checkout() {
 
   return (
     <div className="container mx-auto px-4 py-8 md:py-12">
-      <Link href="/" className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground mb-8">
-        <ArrowLeft className="mr-2 h-4 w-4" /> Return to Shop
+      <Link
+        href="/"
+        className="inline-flex items-center text-sm text-muted-foreground mb-8"
+      >
+        <ArrowLeft className="mr-2 h-4 w-4" /> Retour à la boutique
       </Link>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
-        {/* Checkout Form */}
-        <div className="lg:col-span-7 space-y-8">
-          <div>
-            <h1 className="font-serif text-3xl mb-2">Checkout</h1>
-            <p className="text-muted-foreground">Please enter your details below.</p>
+        <div className="lg:col-span-7 space-y-6">
+
+          <h1 className="font-serif text-3xl">Checkout</h1>
+
+          {/* 🆕 CUSTOMER FORM */}
+          <div className="rounded-md border p-6 space-y-4">
+            <p className="font-medium">Informations client</p>
+
+            <input
+              placeholder="Nom complet"
+              className="w-full border p-2 rounded-md"
+              value={form.name}
+              onChange={(e) =>
+                setForm({ ...form, name: e.target.value })
+              }
+            />
+
+            <input
+              placeholder="Téléphone"
+              className="w-full border p-2 rounded-md"
+              value={form.phone}
+              onChange={(e) =>
+                setForm({ ...form, phone: e.target.value })
+              }
+            />
+
+            <input
+              placeholder="Email"
+              className="w-full border p-2 rounded-md"
+              value={form.email}
+              onChange={(e) =>
+                setForm({ ...form, email: e.target.value })
+              }
+            />
+
+            <textarea
+              placeholder="Notes (optionnel)"
+              className="w-full border p-2 rounded-md"
+              value={form.notes}
+              onChange={(e) =>
+                setForm({ ...form, notes: e.target.value })
+              }
+            />
           </div>
 
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-              
-              <div className="space-y-4">
-                <h3 className="text-lg font-medium">Contact Information</h3>
-                <FormField
-                  control={form.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Email Address</FormLabel>
-                      <FormControl>
-                        <Input placeholder="you@example.com" {...field} className="rounded-none h-11" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              <div className="space-y-4">
-                <h3 className="text-lg font-medium">Shipping Address</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="firstName"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>First Name</FormLabel>
-                        <FormControl>
-                          <Input placeholder="Jane" {...field} className="rounded-none h-11" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="lastName"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Last Name</FormLabel>
-                        <FormControl>
-                          <Input placeholder="Doe" {...field} className="rounded-none h-11" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <FormField
-                  control={form.control}
-                  name="address"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Address</FormLabel>
-                      <FormControl>
-                        <Input placeholder="123 Main St" {...field} className="rounded-none h-11" />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="city"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>City</FormLabel>
-                        <FormControl>
-                          <Input placeholder="New York" {...field} className="rounded-none h-11" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="zip"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>ZIP Code</FormLabel>
-                        <FormControl>
-                          <Input placeholder="10001" {...field} className="rounded-none h-11" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <h3 className="text-lg font-medium">Payment Details</h3>
-                <div className="p-4 bg-muted/30 border border-border/50 rounded-sm space-y-4">
-                  <FormField
-                    control={form.control}
-                    name="cardNumber"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Card Number</FormLabel>
-                        <FormControl>
-                          <div className="relative">
-                            <Input placeholder="0000 0000 0000 0000" {...field} className="rounded-none h-11 bg-background" />
-                            <Lock className="absolute right-3 top-3 h-5 w-5 text-muted-foreground/50" />
-                          </div>
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <div className="grid grid-cols-2 gap-4">
-                    <FormField
-                      control={form.control}
-                      name="expiry"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Expiry (MM/YY)</FormLabel>
-                          <FormControl>
-                            <Input placeholder="MM/YY" {...field} className="rounded-none h-11 bg-background" />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="cvc"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>CVC</FormLabel>
-                          <FormControl>
-                            <Input placeholder="123" {...field} className="rounded-none h-11 bg-background" />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <Button 
-                type="submit" 
-                size="lg" 
-                className="w-full rounded-none h-14 text-base" 
-                disabled={form.formState.isSubmitting}
-              >
-                {form.formState.isSubmitting ? "Processing..." : `Pay $${cartTotal}`}
-              </Button>
-            </form>
-          </Form>
+          <Button
+            size="lg"
+            className="w-full rounded-none h-14 text-base"
+            disabled={submitting || productsLoading}
+            onClick={handleConfirm}
+          >
+            {submitting ? "Enregistrement..." : "Confirmer la commande"}
+          </Button>
         </div>
 
-        {/* Order Summary Sidebar */}
+        {/* SUMMARY */}
         <div className="lg:col-span-5">
           <div className="bg-muted/30 p-6 sticky top-24">
-            <h3 className="font-serif text-xl mb-6">Order Summary</h3>
-            <div className="space-y-4 mb-6">
-              {cart.map((item) => (
-                <div key={item.id} className="flex gap-4">
-                  <div className="h-16 w-16 bg-white flex-shrink-0 overflow-hidden">
-                    <img src={item.image} alt={item.name} className="h-full w-full object-cover" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex justify-between items-start">
-                      <p className="font-medium text-sm">{item.name}</p>
-                      <p className="text-sm font-medium">${item.price * item.quantity}</p>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-1">Qty: {item.quantity}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-            
-            <Separator className="my-4" />
-            
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Subtotal</span>
-                <span>${cartTotal}</span>
+            <h3 className="font-serif text-xl mb-6">Résumé</h3>
+
+            {cart.map((item) => (
+              <div key={item.id} className="flex justify-between text-sm mb-2">
+                <span>
+                  {item.name} × {item.quantity}
+                </span>
+                <span>
+                  {(item.price * item.quantity).toFixed(2)} DT
+                </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Shipping</span>
-                <span>Free</span>
-              </div>
-            </div>
-            
+            ))}
+
             <Separator className="my-4" />
-            
+
             <div className="flex justify-between font-serif text-xl">
               <span>Total</span>
-              <span>${cartTotal}</span>
+              <span>{cartTotal.toFixed(2)} DT</span>
             </div>
           </div>
         </div>
